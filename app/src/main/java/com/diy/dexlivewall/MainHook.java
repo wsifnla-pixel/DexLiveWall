@@ -6,7 +6,6 @@ import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.media.MediaPlayer;
 import android.os.Build;
-import android.os.Bundle;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
@@ -14,6 +13,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import java.io.File;
+import java.io.FileInputStream;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -36,22 +36,30 @@ public class MainHook implements IXposedHookLoadPackage {
 
         XposedBridge.log(TAG + "Loaded into: " + pkg);
 
-        XposedHelpers.findAndHookMethod(Activity.class, "onCreate", Bundle.class, new XC_MethodHook() {
+        XC_MethodHook ensureAndResume = new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 Activity activity = (Activity) param.thisObject;
                 if (!isDexHomeActivity(activity, pkg)) return;
-                attachVideoLayer(activity);
+                View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+                Runnable task = () -> {
+                    VideoWallpaperView v = findVideoView(activity);
+                    if (v == null) {
+                        attachVideoLayer(activity);
+                    } else {
+                        v.resumeVideo();
+                    }
+                };
+                if (decor != null) {
+                    decor.post(task);
+                } else {
+                    task.run();
+                }
             }
-        });
+        };
 
-        XposedHelpers.findAndHookMethod(Activity.class, "onStart", new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                VideoWallpaperView v = findVideoView((Activity) param.thisObject);
-                if (v != null) v.resumeVideo();
-            }
-        });
+        XposedHelpers.findAndHookMethod(Activity.class, "onStart", ensureAndResume);
+        XposedHelpers.findAndHookMethod(Activity.class, "onResume", ensureAndResume);
 
         XposedHelpers.findAndHookMethod(Activity.class, "onStop", new XC_MethodHook() {
             @Override
@@ -91,7 +99,6 @@ public class MainHook implements IXposedHookLoadPackage {
             return false;
         }
 
-        XposedBridge.log(TAG + "Target matched: " + cls + " | displayId=" + displayId);
         return true;
     }
 
@@ -159,6 +166,7 @@ public class MainHook implements IXposedHookLoadPackage {
 
         @Override
         public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
+            XposedBridge.log(TAG + "Surface ready: " + width + "x" + height);
             surface = new Surface(st);
             initPlayer();
         }
@@ -182,7 +190,9 @@ public class MainHook implements IXposedHookLoadPackage {
             try {
                 mediaPlayer = new MediaPlayer();
                 mediaPlayer.setSurface(surface);
-                mediaPlayer.setDataSource(videoPath);
+                try (FileInputStream fis = new FileInputStream(videoPath)) {
+                    mediaPlayer.setDataSource(fis.getFD());
+                }
                 mediaPlayer.setLooping(true);
                 mediaPlayer.setVolume(0f, 0f);
 
@@ -196,6 +206,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     isPrepared = true;
                     applyCenterCrop(getWidth(), getHeight());
                     if (shouldPlay) mp.start();
+                    XposedBridge.log(TAG + "Video dang phat: " + videoW + "x" + videoH);
                 });
 
                 mediaPlayer.setOnErrorListener((mp, what, extra) -> {
