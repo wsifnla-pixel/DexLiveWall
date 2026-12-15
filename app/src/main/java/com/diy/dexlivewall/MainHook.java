@@ -137,7 +137,7 @@ public class MainHook implements IXposedHookLoadPackage {
         if (isWallpaperName || isFullScreenImage) {
             if (view.getAlpha() > 0f) {
                 view.setAlpha(0f);
-                XposedBridge.log(TAG + "Da an lop nen tinh: " + view.getClass().getSimpleName() + " (" + resName + ")");
+                XposedBridge.log(TAG + "Da an lop nen tinh: " + view.getClass().getSimpleName());
             }
         }
 
@@ -217,8 +217,7 @@ public class MainHook implements IXposedHookLoadPackage {
         @Override
         public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
             XposedBridge.log(TAG + "Surface ready: " + width + "x" + height);
-            surface = new Surface(st);
-            initPlayer();
+            initPlayer(st);
         }
 
         @Override
@@ -235,9 +234,10 @@ public class MainHook implements IXposedHookLoadPackage {
         @Override
         public void onSurfaceTextureUpdated(SurfaceTexture st) {}
 
-        private void initPlayer() {
+        private void initPlayer(SurfaceTexture st) {
             releasePlayer();
             try {
+                surface = new Surface(st);
                 mediaPlayer = new MediaPlayer();
                 mediaPlayer.setSurface(surface);
                 try (FileInputStream fis = new FileInputStream(videoFile)) {
