@@ -2,6 +2,7 @@ package com.diy.dexlivewall;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.media.MediaPlayer;
@@ -11,6 +12,7 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -43,6 +45,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 if (!isDexHomeActivity(activity, pkg)) return;
                 View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
                 Runnable task = () -> {
+                    hideStaticDexWallpaper(activity);
                     VideoWallpaperView v = findVideoView(activity);
                     if (v == null) {
                         attachVideoLayer(activity);
@@ -52,6 +55,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 };
                 if (decor != null) {
                     decor.post(task);
+                    decor.postDelayed(() -> hideStaticDexWallpaper(activity), 600);
                 } else {
                     task.run();
                 }
@@ -95,11 +99,57 @@ public class MainHook implements IXposedHookLoadPackage {
             displayId = activity.getWindowManager().getDefaultDisplay().getDisplayId();
         }
 
-        if ("com.sec.android.app.launcher".equals(pkg) && displayId == 0) {
-            return false;
+        return !("com.sec.android.app.launcher".equals(pkg) && displayId == 0);
+    }
+
+    private void hideStaticDexWallpaper(Activity activity) {
+        try {
+            if (activity.getWindow() != null) {
+                activity.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            }
+            ViewGroup content = activity.findViewById(android.R.id.content);
+            if (content == null) return;
+            int rootW = content.getWidth();
+            int rootH = content.getHeight();
+            scanAndHideWallpaper(content, rootW, rootH, 0);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Loi an anh nen tinh: " + t.getMessage());
+        }
+    }
+
+    private void scanAndHideWallpaper(View view, int rootW, int rootH, int depth) {
+        if (view == null || depth > 5 || VIEW_TAG.equals(view.getTag())) return;
+
+        String clsName = view.getClass().getName().toLowerCase();
+        String resName = "";
+        try {
+            if (view.getId() != View.NO_ID) {
+                resName = view.getResources().getResourceEntryName(view.getId()).toLowerCase();
+            }
+        } catch (Throwable ignored) {}
+
+        boolean isWallpaperName = clsName.contains("wallpaper") || resName.contains("wallpaper");
+        boolean isFullScreenImage = (view instanceof ImageView)
+                && rootW > 0 && rootH > 0
+                && view.getWidth() >= rootW * 0.9
+                && view.getHeight() >= rootH * 0.9;
+
+        if (isWallpaperName || isFullScreenImage) {
+            if (view.getAlpha() > 0f) {
+                view.setAlpha(0f);
+                XposedBridge.log(TAG + "Da an lop nen tinh: " + view.getClass().getSimpleName() + " (" + resName + ")");
+            }
         }
 
-        return true;
+        if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            if (depth <= 1) {
+                vg.setBackgroundColor(Color.TRANSPARENT);
+            }
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                scanAndHideWallpaper(vg.getChildAt(i), rootW, rootH, depth + 1);
+            }
+        }
     }
 
     private void attachVideoLayer(Activity activity) {
@@ -113,7 +163,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 return;
             }
 
-            VideoWallpaperView videoView = new VideoWallpaperView(activity, videoFile.getAbsolutePath());
+            VideoWallpaperView videoView = new VideoWallpaperView(activity, videoFile);
             videoView.setTag(VIEW_TAG);
             videoView.setClickable(false);
             videoView.setFocusable(false);
@@ -150,7 +200,7 @@ public class MainHook implements IXposedHookLoadPackage {
     }
 
     private static class VideoWallpaperView extends TextureView implements TextureView.SurfaceTextureListener {
-        private final String videoPath;
+        private final File videoFile;
         private MediaPlayer mediaPlayer;
         private Surface surface;
         private boolean isPrepared = false;
@@ -158,9 +208,9 @@ public class MainHook implements IXposedHookLoadPackage {
         private int videoW = 0;
         private int videoH = 0;
 
-        VideoWallpaperView(Context context, String videoPath) {
+        VideoWallpaperView(Context context, File videoFile) {
             super(context);
-            this.videoPath = videoPath;
+            this.videoFile = videoFile;
             setSurfaceTextureListener(this);
         }
 
@@ -190,8 +240,8 @@ public class MainHook implements IXposedHookLoadPackage {
             try {
                 mediaPlayer = new MediaPlayer();
                 mediaPlayer.setSurface(surface);
-                try (FileInputStream fis = new FileInputStream(videoPath)) {
-                    mediaPlayer.setDataSource(fis.getFD());
+                try (FileInputStream fis = new FileInputStream(videoFile)) {
+                    mediaPlayer.setDataSource(fis.getFD(), 0, videoFile.length());
                 }
                 mediaPlayer.setLooping(true);
                 mediaPlayer.setVolume(0f, 0f);
